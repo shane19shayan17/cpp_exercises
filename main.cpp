@@ -2,16 +2,12 @@
 #include <string>
 #include <sstream>
 #include <vector>
+#include <unordered_map>
 
 using namespace std;
 
 struct Variable
 {
-    Variable(string n,long long int ad)
-        : name(n), address(ad)
-    {
-        value = 0;
-    }
     string name;
     long long int value;
     long long int address;
@@ -20,23 +16,29 @@ struct Variable
 class Memory
 {
 public:
-    ~Memory()
-    {
-        delete[] queries;
-    }
-
     void setup()
     {
-        set_variables();
-        set_queries();
+        cin >> variable_size_;
+        variables.resize(variable_size_);
+
+        for (int i = 0; i < variable_size_; i++)
+        {
+            string var;
+            cin >> var;
+            variables.at(i) = {var, 0, i + 1};
+            name_index[var] = i;
+        }
+
+        cin >> query_size_;
+        cin.ignore();
     }
 
     void print()
     {
         for (int i = 0; i < variable_size_; i++)
         {
-            // cout << variables.at(i).name << ' ' << variables.at(i).value << endl;
-            cout << "name : " << variables.at(i).name << " | value : " << variables.at(i).value << " | point to : " << variables.at(i).address << endl;
+            cout << variables.at(i).name << ' ' << variables.at(i).value << endl;
+            // cout << "name : " << variables.at(i).name << " | value : " << variables.at(i).value << " | point to : " << variables.at(i).address << endl;
         }
     }
 
@@ -44,192 +46,141 @@ public:
     {
         for (int i = 0; i < query_size_; i++)
         {
-            parse_query(*(queries + i));
-            long long int right_assignment = get_right_assignment();
-
-            int left_var_index = find_variable_index(left_variable);
-            Variable left_var = variables.at(left_var_index);
-
-            if (left_operator == "*")
-            {
-                int first_pointer = left_var.value;
-                variables.at(first_pointer).value = right_assignment;
-            }
-            else if (left_operator == "**")
-            {
-                int first_pointer = left_var.value;
-                int second_pointer = variables.at(first_pointer).value;
-                variables.at(second_pointer).value = right_assignment;
-            }
-            else if (left_operator == "***")
-            {
-                int first_pointer = left_var.value;
-                int second_pointer = variables.at(first_pointer).value;
-                int third_pointer = variables.at(second_pointer).value;
-                variables.at(third_pointer).value = right_assignment;
-            }
-            else
-            {
-                variables.at(left_var_index).value = right_assignment;
-            }
+            string query;
+            getline(cin, query);
+            parse_query(query);
         }
     }
 
 private:
-    string *queries;
+    unordered_map<string, int> name_index;
+
     int variable_size_;
     int query_size_;
-
-    string left_operator = "";
-    string left_variable = "";
-    string right_operator = "";
-    string right_variable = "";
 
     vector<Variable> variables;
 
     // operators there are
     const vector<char> operators = {'*', '&'};
 
-    void set_variables()
+    int find_variable_index(const string &name)
     {
-        cin >> variable_size_;
-
-        for (int i = 0; i < variable_size_; i++)
+        auto it = name_index.find(name);
+        if (it != name_index.end())
         {
-            string var;
-            cin >> var;
-            variables.push_back({var, i});
-        }
-    }
-
-    void set_queries()
-    {
-        cin >> query_size_;
-        cin.ignore();
-
-        queries = new string[query_size_];
-        for (int i = 0; i < query_size_; i++)
-        {
-            getline(cin, *(queries + i));
-        }
-    }
-
-    int find_variable_index(string name)
-    {
-        for (int i = 0; i < variable_size_; i++)
-        {
-            if (variables.at(i).name == name)
-            {
-                return i;
-            }
+            return it->second;
         }
         return -1;
     }
 
-    // findout left operators
-    void findout_operator(char word, string &opr)
+    long long int get_right_assignment(const string &op, const string &var_name)
     {
-        for (int j = 0; j < operators.size(); j++)
+        if (op.empty())
         {
-            if (word == operators.at(j))
+            int idx = find_variable_index(var_name);
+            // pure number without any operator
+            if (idx == -1)
             {
-                opr += word;
+                return stoll(var_name);
             }
+            return variables[idx].value;
         }
+
+        int idx = find_variable_index(var_name);
+        long long current_addr = variables[idx].value;
+
+        // for n * we should go back as (n-1) address
+        for (size_t k = 0; k < op.length() - 1; k++)
+        {
+            current_addr = variables[current_addr - 1].value;
+        }
+
+        return variables[current_addr - 1].value;
     }
 
-    // findout left variable
-    void findout_variable(char word, string &var)
+    bool is_operator(char c)
     {
-        if ((word >= 'A' && word <= 'Z') ||
-            (word >= 'a' && word <= 'z') ||
-            (word >= '0' && word <= '9') ||
-            word == '_')
+        for (int i = 0; i < operators.size(); i++)
         {
-            var += word;
+            if (c == operators.at(i))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void assign_left_variable(const string left_operator, int left_var_index, long long int right_assignment)
+    {
+        Variable left_var = variables.at(left_var_index);
+
+        if (left_operator.empty())
+        {
+            variables.at(left_var_index).value = right_assignment;
+        }
+        else
+        {
+            long long current_addr = left_var.value;
+
+            for (size_t k = 0; k < left_operator.length() - 1; k++)
+            {
+                current_addr = variables.at(current_addr - 1).value;
+            }
+
+            if (current_addr > 0 && current_addr <= variable_size_)
+            {
+                variables.at(current_addr - 1).value = right_assignment;
+            }
         }
     }
 
     void parse_query(string query)
     {
-        // reset parts
-        left_operator = "";
-        left_variable = "";
-        right_operator = "";
-        right_variable = "";
+        // parse to 3 main part
+        stringstream ss(query);
+        string left_side, eq, right_side;
+        ss >> left_side >> eq >> right_side;
 
-        int q_size = query.size();
-        int right_query_index = 0;
-        for (int i = 0; i < q_size; i++)
+        // Separate operator and variable name for left side
+        string left_operator = "", left_variable = "";
+        for (char c : left_side)
         {
-            char word = query[i];
-
-            // ignore space and =
-            if (word == ' ' || word == '=')
+            if (is_operator(c))
             {
-                right_query_index = i + 1;
-                break;
+                left_operator += c;
             }
-
-            // find left operator
-            findout_operator(word, left_operator);
-            // find left variable
-            findout_variable(word, left_variable);
-        }
-
-        // right part of query
-        for (int i = right_query_index; i < q_size; i++)
-        {
-            char word = query[i];
-
-            // ignore space and =
-            if (word == ' ' || word == '=')
+            else
             {
-                continue;
+                left_variable += c;
             }
+        }
 
-            // find left operator
-            findout_operator(word, right_operator);
-            // find left variable
-            findout_variable(word, right_variable);
+        string right_operator = "", right_variable = "";
+        for (char c : right_side)
+        {
+            if (is_operator(c))
+            {
+                right_operator += c;
+            }
+            else
+            {
+                right_variable += c;
+            }
         }
-    }
 
-    long long int get_right_assignment()
-    {
-        int right_var_index = find_variable_index(right_variable);
-
-        if (right_operator == "*")
+        long long int right_assignment = 0;
+        if (right_operator == "&")
         {
-            int first_pointer = variables.at(right_var_index).value;
-            return variables.at(first_pointer).value;
-        }
-        else if (right_operator == "**")
-        {
-            int first_pointer = variables.at(right_var_index).value;
-            int second_pointer = variables.at(first_pointer).value;
-            return variables.at(second_pointer).value;
-        }
-        else if (right_operator == "***")
-        {
-            int first_pointer = variables.at(right_var_index).value;
-            int second_pointer = variables.at(first_pointer).value;
-            int third_pointer = variables.at(second_pointer).value;
-            return variables.at(third_pointer).value;
-        }
-        else if (right_operator == "&")
-        {
-            return variables.at(right_var_index).address;
+            int right_var_index = find_variable_index(right_variable);
+            right_assignment = variables.at(right_var_index).address;
         }
         else
         {
-            // means that there are pure number
-            if (right_var_index == -1)
-            {
-                return stoll(right_variable);
-            }
-            return variables.at(right_var_index).value;
+            right_assignment = get_right_assignment(right_operator, right_variable);
         }
+
+        int left_var_index = find_variable_index(left_variable);
+        assign_left_variable(left_operator, left_var_index, right_assignment);
     }
 };
 
