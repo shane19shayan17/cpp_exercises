@@ -63,12 +63,11 @@ public:
             }
             else if (left_operator == "***")
             {
+                int first_pointer = left_var.value;
+                int second_pointer = variables.at(first_pointer).value;
+                int third_pointer = variables.at(second_pointer).value;
+                variables.at(third_pointer).value = right_assignment;
             }
-            // else if (left_operator == "&")
-            // {
-            //     left_var.value = right_assignment;
-            //     left_var.point_to = right_assignment;
-            // }
             else
             {
                 variables.at(left_var_index).value = right_assignment;
