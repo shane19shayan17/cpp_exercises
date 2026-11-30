@@ -1,82 +1,126 @@
 #include <iostream>
-#include <cmath>
-#include <stdexcept>
+#include <vector>
+#include <queue>
 
 using namespace std;
 
-// 1e18 < 2e60
-int MAX_POWER_2 = 60;
-
-string afterPowerOfTwo(const string &s, int power)
+class GridSolver
 {
-    int n = s.size();
+    using Pixel = vector<vector<pair<unsigned long long int, bool>>>;
+    using list = queue<pair<int, int>>;
 
-    long long d = 1 % n;
-    for (int j = 0; j < power; j++)
-        d = (d * 2) % n;
-
-    string res(n, '0');
-    for (int i = 0; i < n; i++)
+public:
+    GridSolver(int h, int w)
+        : height_(h), width_(w)
     {
-        int l = i - (int)d;
-        if (l < 0)
-        {
-            l += n;
-        }
-        int r = i + (int)d;
-        if (r >= n)
-        {
-            r -= n;
-        }
-        res[i] = ((s[l] - '0') ^ (s[r] - '0')) + '0';
     }
-    return res;
-}
 
-string show_light_status(string &status, unsigned long long int time)
-{
-    int i = 0;
-    while (time > 0 && MAX_POWER_2 - i >= 0)
+    void show_pixels()
     {
-        unsigned long long int power = pow(2, MAX_POWER_2 - i);
-        i++;
-        if (power > time)
+        for (int i = 0; i < height_; i++)
         {
-            continue;
+            for (int j = 0; j < width_; j++)
+            {
+                cout << pixels.at(i).at(j).first;
+            }
+            cout << endl;
         }
-        time -= power;
-        status = afterPowerOfTwo(status, MAX_POWER_2 - i + 1);
     }
-    return status;
-}
+
+    void get_input()
+    {
+        for (int i = 0; i < height_; i++)
+        {
+            vector<pair<unsigned long long int, bool>> w;
+            w.resize(width_);
+            for (int j = 0; j < width_; j++)
+            {
+                cin >> w.at(j).first;
+                if (w.at(j).first >= MAX_VALUE_PER_CELL)
+                {
+                    list_.push({i, j});
+                    w.at(j).second = true;
+                }
+                else
+                {
+                    w.at(j).second = false;
+                }
+            }
+            pixels.push_back(w);
+        }
+    }
+
+    void solve()
+    {
+        while (list_.size() > 0)
+        {
+            pair<int, int> pose = list_.front();
+            list_.pop();
+
+            // remove pixel from queue
+            pair<unsigned long long int, bool> &pixel = pixels.at(pose.first).at(pose.second);
+            pixel.second = false;
+
+            // compute carry and mod
+            unsigned long long int carry = pixel.first / MAX_VALUE_PER_CELL;
+            pixel.first = pixel.first % MAX_VALUE_PER_CELL;
+
+            update_neighboor_cell(carry, {pose.first + 1, pose.second});
+            update_neighboor_cell(carry, {pose.first - 1, pose.second});
+            update_neighboor_cell(carry, {pose.first, pose.second + 1});
+            update_neighboor_cell(carry, {pose.first, pose.second - 1});
+        }
+    }
+
+    void show_fallen()
+    {
+        cout << fallen << endl;
+    }
+
+private:
+    short int height_, width_;
+    unsigned long long int fallen = 0;
+    Pixel pixels;
+    list list_;
+
+    short int MAX_VALUE_PER_CELL = 4;
+
+    void update_neighboor_cell(unsigned long long int carry, pair<int, int> pose)
+    {
+        if (pose.first > height_ - 1 || pose.first < 0 || pose.second > width_ - 1 || pose.second < 0)
+        {
+            fallen += carry;
+        }
+        else
+        {
+            pixels.at(pose.first).at(pose.second).first += carry;
+            if (pixels.at(pose.first).at(pose.second).first >= MAX_VALUE_PER_CELL &&
+                !pixels.at(pose.first).at(pose.second).second)
+            {
+                list_.push(pose);
+                pixels.at(pose.first).at(pose.second).second = true;
+            }
+        }
+    }
+};
 
 int main()
 {
     // 3 < n < 2e5 => so int is enough
-    unsigned int light_numbrs;
-    cin >> light_numbrs;
+    short int height, width;
+    cin >> height >> width;
 
-    //  0 < k < 1e18 => we need long long int
-    unsigned long long int passing_time;
-    cin >> passing_time;
-    string initial_lights_status;
-    try
-    {
-        // it is better to use pointer to use lower memory
-        cin >> initial_lights_status;
-        // check the equality
-        if (initial_lights_status.size() > light_numbrs)
-        {
-            throw invalid_argument("you provide insufficient light !");
-        }
-    }
-    catch (const invalid_argument &e)
-    {
-        // cerr << e.what() << endl;
-        return 0;
-    }
+    GridSolver gs(height, width);
 
-    cout << show_light_status(initial_lights_status, passing_time) << endl;
+    // get grid from user
+    gs.get_input();
+
+    gs.solve();
+
+    // show grid
+    gs.show_pixels();
+    // show fallen number
+    gs.show_fallen();
 
     return 0;
 }
