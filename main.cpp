@@ -1,126 +1,121 @@
 #include <iostream>
-#include <vector>
-#include <queue>
+#include <memory>
 
 using namespace std;
 
-class GridSolver
+class Sortland
 {
-    using Pixel = vector<vector<pair<unsigned long long int, bool>>>;
-    using list = queue<pair<int, int>>;
-
 public:
-    GridSolver(int h, int w)
-        : height_(h), width_(w)
+    Sortland(short int row, short int column)
+        : n_row(row), n_column(column)
     {
+        map = new int *[n_row];
+        for (int i = 0; i < n_row; i++)
+        {
+            map[i] = new int[n_column];
+        }
     }
 
-    void show_pixels()
+    ~Sortland()
     {
-        for (int i = 0; i < height_; i++)
+        for (int i = 0; i < n_row; i++)
         {
-            for (int j = 0; j < width_; j++)
+            delete[] map[i];
+        }
+
+        delete[] map;
+        delete[] test_cases;
+    }
+
+    void get_grid()
+    {
+        for (int i = 0; i < n_row; i++)
+        {
+            for (int j = 0; j < n_column; j++)
             {
-                cout << pixels.at(i).at(j).first;
+                cin >> map[i][j];
             }
-            cout << endl;
         }
     }
 
-    void get_input()
+    void get_test_cases()
     {
-        for (int i = 0; i < height_; i++)
+        cin >> test_cases_number;
+
+        test_cases = new int[test_cases_number];
+        for (int i = 0; i < test_cases_number; i++)
         {
-            vector<pair<unsigned long long int, bool>> w;
-            w.resize(width_);
-            for (int j = 0; j < width_; j++)
+            cin >> test_cases[i];
+        }
+    }
+
+    bool find_number(int num)
+    {
+        bool find = false;
+
+        short int r = n_row - 1;
+        short int c = 0;
+
+        while (inplace(r, c))
+        {
+            int map_num = map[r][c];
+            if (map_num == num)
             {
-                cin >> w.at(j).first;
-                if (w.at(j).first >= MAX_VALUE_PER_CELL)
-                {
-                    list_.push({i, j});
-                    w.at(j).second = true;
-                }
-                else
-                {
-                    w.at(j).second = false;
-                }
+                find = true;
+                break;
             }
-            pixels.push_back(w);
+
+            else if (map_num > num)
+            {
+                r -= 1;
+            }
+            else // (map_num < num)
+            {
+                c += 1;
+            }
         }
+
+        return find;
     }
 
-    void solve()
+    void print_answers()
     {
-        while (list_.size() > 0)
+        for (int i = 0; i < test_cases_number; i++)
         {
-            pair<int, int> pose = list_.front();
-            list_.pop();
-
-            // remove pixel from queue
-            pair<unsigned long long int, bool> &pixel = pixels.at(pose.first).at(pose.second);
-            pixel.second = false;
-
-            // compute carry and mod
-            unsigned long long int carry = pixel.first / MAX_VALUE_PER_CELL;
-            pixel.first = pixel.first % MAX_VALUE_PER_CELL;
-
-            update_neighboor_cell(carry, {pose.first + 1, pose.second});
-            update_neighboor_cell(carry, {pose.first - 1, pose.second});
-            update_neighboor_cell(carry, {pose.first, pose.second + 1});
-            update_neighboor_cell(carry, {pose.first, pose.second - 1});
+            if (find_number(test_cases[i]))
+            {
+                cout << 'y' << endl;
+            }
+            else
+            {
+                cout << 'n' << endl;
+            }
         }
-    }
-
-    void show_fallen()
-    {
-        cout << fallen << endl;
     }
 
 private:
-    short int height_, width_;
-    unsigned long long int fallen = 0;
-    Pixel pixels;
-    list list_;
+    short int n_row;
+    short int n_column;
 
-    short int MAX_VALUE_PER_CELL = 4;
+    int **map;
+    short int test_cases_number;
+    int *test_cases;
 
-    void update_neighboor_cell(unsigned long long int carry, pair<int, int> pose)
+    bool inplace(short int r, short int c)
     {
-        if (pose.first > height_ - 1 || pose.first < 0 || pose.second > width_ - 1 || pose.second < 0)
-        {
-            fallen += carry;
-        }
-        else
-        {
-            pixels.at(pose.first).at(pose.second).first += carry;
-            if (pixels.at(pose.first).at(pose.second).first >= MAX_VALUE_PER_CELL &&
-                !pixels.at(pose.first).at(pose.second).second)
-            {
-                list_.push(pose);
-                pixels.at(pose.first).at(pose.second).second = true;
-            }
-        }
+        return (r >= 0 && r < n_row) && (c >= 0 && c < n_column);
     }
 };
 
 int main()
 {
-    // 3 < n < 2e5 => so int is enough
-    short int height, width;
-    cin >> height >> width;
+    short int row_numbers, column_numbers;
+    cin >> row_numbers >> column_numbers;
 
-    GridSolver gs(height, width);
-
-    // get grid from user
-    gs.get_input();
-
-    gs.solve();
-
-    // show grid
-    gs.show_pixels();
-    // show fallen number
-    gs.show_fallen();
+    auto sortland = make_shared<Sortland>(row_numbers, column_numbers);
+    sortland->get_grid();
+    sortland->get_test_cases();
+    sortland->print_answers();
 
     return 0;
 }
