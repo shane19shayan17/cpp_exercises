@@ -5,132 +5,354 @@
 
 using namespace std;
 
-struct Leg
+enum class BoardState
 {
-    Leg(long long t, bool shelter, int change)
-        : temptation(t), has_shelter(shelter), change_request(change)
-    {
-    }
-
-    long long temptation;
-    bool has_shelter;
-    int change_request;
+    RECORDING,
+    READY,
+    COOLDOWN,
+    LOCKED
 };
 
-class Companion
+enum class ButtonType
+{
+    PANEL,
+    PEDAL
+};
+
+struct InputEvent
+{
+    string kind;
+    ButtonType button = ButtonType::PANEL;
+    long long value = 0;
+    long long extra = 0;
+};
+
+class ClockPair
 {
 public:
-    Companion(long long pain)
-        : pain_threshold(pain), temptation(0)
+    ClockPair()
+        : hardware_time(0), scene_time(0)
     {
     }
 
-    void set_temptation(const long long &p)
+    void advance_hardware(long long target_time)
     {
-        temptation = p;
+        if (target_time > hardware_time)
+        {
+            // Scene time flows together with hardware time
+            scene_time += target_time - hardware_time;
+            hardware_time = target_time;
+        }
     }
 
-    long long get_temptation()
+    void rewind_scene(long long delta = 4)
     {
-        return temptation;
+        scene_time -= delta;
     }
 
-    long long get_max_temptation()
+    long long get_hardware_time() const
     {
-        return pain_threshold;
+        return hardware_time;
+    }
+
+    long long get_scene_time() const
+    {
+        return scene_time;
     }
 
 private:
-    const long long pain_threshold;
-    long long temptation;
+    long long hardware_time;
+    long long scene_time;
 };
+
+class RewindController
+{
+public:
+    RewindController(int id, long long threshold, long long cooldown = 2)
+        : board_id(id),
+          pulse_threshold(threshold),
+          cooldown_duration(cooldown),
+          state(BoardState::RECORDING),
+          recording_end_time(4),
+          cooldown_end_time(0),
+          local_rewinds(0)
+    {
+    }
+
+    static void configure_bench(long long budget)
+    {
+        shared_budget = budget;
+        bench_rewinds = 0;
+    }
+
+    static long long getBenchRewinds()
+    {
+        return bench_rewinds;
+    }
+
+    RewindController &setPulseThreshold(long long threshold)
+    {
+        pulse_threshold = threshold;
+        return *this;
+    }
+
+    RewindController &setCooldown(long long cooldown)
+    {
+        cooldown_duration = cooldown;
+        return *this;
+    }
+
+    long long get_pulse_threshold() const
+    {
+        return pulse_threshold;
+    }
+
+    long long get_cooldown_duration() const
+    {
+        return cooldown_duration;
+    }
+
+    int get_id() const
+    {
+        return board_id;
+    }
+
+    long long get_scene_time() const
+    {
+        return clocks.get_scene_time();
+    }
+
+    long long get_local_rewinds() const
+    {
+        return local_rewinds;
+    }
+
+    string get_state_name() const
+    {
+        if (state == BoardState::RECORDING)
+            return "RECORDING";
+        if (state == BoardState::READY)
+            return "READY";
+        if (state == BoardState::COOLDOWN)
+            return "COOLDOWN";
+        return "LOCKED";
+    }
+
+    void advance_to(long long target_time)
+    {
+        clocks.advance_hardware(target_time);
+
+        while (true)
+        {
+            if (state == BoardState::RECORDING && clocks.get_hardware_time() >= recording_end_time)
+            {
+                state = BoardState::READY;
+            }
+            else if (state == BoardState::COOLDOWN && clocks.get_hardware_time() >= cooldown_end_time)
+            {
+                state = BoardState::RECORDING;
+                recording_end_time = cooldown_end_time + 4;
+            }
+            else
+            {
+                break;
+            }
+        }
+    }
+
+    bool press(ButtonType button, int helds)
+    {
+        (void)button;
+        if (helds < pulse_threshold)
+        {
+            return false;
+        }
+        return press(button);
+    }
+
+    bool press(ButtonType button)
+    {
+        (void)button;
+        if (state != BoardState::READY || bench_rewinds >= shared_budget)
+        {
+            return false;
+        }
+
+        clocks.rewind_scene(4);
+        local_rewinds++;
+        bench_rewinds++;
+        state = BoardState::COOLDOWN;
+        cooldown_end_time = clocks.get_hardware_time() + cooldown_duration;
+        return true;
+    }
+
+    int process_batch(long long t, const vector<InputEvent> &events)
+    {
+        advance_to(t);
+
+        for (size_t i = 0; i < events.size(); i++)
+        {
+            if (events[i].kind == "STOP")
+            {
+                state = BoardState::LOCKED;
+                return 0;
+            }
+        }
+
+        if (state == BoardState::LOCKED)
+        {
+            bool has_reset = false;
+            for (size_t i = 0; i < events.size(); i++)
+            {
+                if (events[i].kind == "CALIBRATE")
+                {
+                    setPulseThreshold(events[i].value).setCooldown(events[i].extra);
+                }
+                else if (events[i].kind == "RESET")
+                {
+                    has_reset = true;
+                }
+            }
+
+            if (has_reset)
+            {
+                state = BoardState::RECORDING;
+                recording_end_time = t + 4;
+            }
+            return 0;
+        }
+
+        for (size_t i = 0; i < events.size(); i++)
+        {
+            bool success = false;
+            if (events[i].kind == "TAP")
+            {
+                success = press(events[i].button);
+            }
+            else if (events[i].kind == "PULSE")
+            {
+                success = press(events[i].button, static_cast<int>(events[i].value));
+            }
+
+            if (success)
+            {
+                return 1;
+            }
+        }
+
+        return 0;
+    }
+
+private:
+    int board_id;
+    ClockPair clocks;
+    long long pulse_threshold;
+    long long cooldown_duration;
+    BoardState state;
+    long long recording_end_time;
+    long long cooldown_end_time;
+    long long local_rewinds;
+
+    static long long shared_budget;
+    static long long bench_rewinds;
+};
+
+long long RewindController::shared_budget = 0;
+long long RewindController::bench_rewinds = 0;
 
 class Executer
 {
 public:
     void init()
     {
-        cin >> companions_number >> legs_number >> owner;
-        owner -= 1;
+        ios::sync_with_stdio(false);
+        cin.tie(nullptr);
 
-        for (int i = 0; i < companions_number; i++)
-        {
-            long long pain;
-            cin >> pain;
-            companions.push_back(make_shared<Companion>(pain));
-        }
+        long long budget;
+        cin >> boards_count >> batches_count >> budget;
+        RewindController::configure_bench(budget);
 
-        for (int i = 0; i < legs_number; i++)
+        for (int i = 0; i < boards_count; i++)
         {
-            long long temptation;
-            bool has_shelter;
-            int change_request;
-            cin >> temptation >> has_shelter >> change_request;
-            legs.push_back(make_shared<Leg>(temptation, has_shelter, change_request));
+            string mode;
+            long long threshold;
+            cin >> mode >> threshold;
+
+            if (mode == "DEFAULT")
+            {
+                boards.push_back(make_shared<RewindController>(i + 1, threshold));
+            }
+            else
+            {
+                long long cooldown;
+                cin >> cooldown;
+                boards.push_back(make_shared<RewindController>(i + 1, threshold, cooldown));
+            }
         }
     }
 
     void run()
     {
-        for (int i = 0; i < legs_number; i++)
+        for (int q = 0; q < batches_count; q++)
         {
-            traversed_legs++;
-            navigate(i);
+            long long t;
+            int id;
+            int k;
+            cin >> t >> id >> k;
 
-            last_owner = owner;
+            vector<InputEvent> events = read_events(k);
+            int rewind_flag = boards.at(id - 1)->process_batch(t, events);
 
-            change_owner(i);
-
-            if (companions.at(owner)->get_temptation() >= companions.at(owner)->get_max_temptation())
-            {
-                result = "FAIL";
-                break;
-            }
+            cout << id << ' '
+                 << t << ' '
+                 << boards.at(id - 1)->get_scene_time() << ' '
+                 << boards.at(id - 1)->get_state_name() << ' '
+                 << rewind_flag << ' '
+                 << boards.at(id - 1)->get_local_rewinds() << ' '
+                 << RewindController::getBenchRewinds() << '\n';
         }
-    }
-
-    void show_output()
-    {
-        printf("%s %d %d\n", result.c_str(), traversed_legs, owner + 1);
-
-        for (int i = 0; i < companions_number; i++)
-        {
-            cout << companions.at(i)->get_temptation() << ' ';
-        }
-        cout << endl;
     }
 
 private:
-    vector<shared_ptr<Companion>> companions;
-    vector<shared_ptr<Leg>> legs;
+    int boards_count;
+    int batches_count;
+    vector<shared_ptr<RewindController>> boards;
 
-    int companions_number;
-    int legs_number;
-    int owner;
-    int last_owner;
-    string result = "SUCCESS";
-    int traversed_legs = 0;
-
-    void navigate(int leg_n)
+    ButtonType parse_button(const string &name)
     {
-        companions.at(owner)->set_temptation(companions.at(owner)->get_temptation() + legs.at(leg_n)->temptation);
+        if (name == "PANEL")
+            return ButtonType::PANEL;
+        return ButtonType::PEDAL;
     }
 
-    void change_owner(int leg_n)
+    vector<InputEvent> read_events(int k)
     {
-        int next_owner = legs.at(leg_n)->change_request;
-        if (next_owner == 0 || !legs.at(leg_n)->has_shelter)
+        vector<InputEvent> events;
+        for (int i = 0; i < k; i++)
         {
-            return;
-        }
+            string cmd;
+            cin >> cmd;
 
-        shared_ptr<Companion> candidate = companions.at(next_owner - 1);
-        if (candidate->get_temptation() >= candidate->get_max_temptation()) 
-        {
-            return;
-        }
+            InputEvent ev;
+            ev.kind = cmd;
 
-        owner = next_owner - 1;
+            if (cmd == "TAP" || cmd == "PULSE")
+            {
+                string btn;
+                cin >> btn;
+                ev.button = parse_button(btn);
+                if (cmd == "PULSE")
+                {
+                    cin >> ev.value;
+                }
+            }
+            else if (cmd == "CALIBRATE")
+            {
+                cin >> ev.value >> ev.extra;
+            }
+            events.push_back(ev);
+        }
+        return events;
     }
 };
 
@@ -139,5 +361,5 @@ int main()
     shared_ptr<Executer> executer = make_shared<Executer>();
     executer->init();
     executer->run();
-    executer->show_output();
+    return 0;
 }
