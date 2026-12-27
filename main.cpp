@@ -1,4 +1,6 @@
 #include <iostream>
+#include <vector>
+#include <memory>
 #include <string>
 #include <cstdlib>
 
@@ -86,10 +88,9 @@ private:
 class Game
 {
 public:
-    Game(istream &in);
-    Game(const Game &other);
-    Game &operator=(const Game &other) = delete; 
-    ~Game();
+    explicit Game(istream &in);
+    Game(const Game &other) = default;
+    Game &operator=(const Game &other) = delete;
 
     void move(char direction);
     void preview(int id) const;
@@ -99,9 +100,9 @@ public:
 private:
     int rows;
     int cols;
-    char *cells;
+    vector<char> cells;
     int clicker_count;
-    Clicker *clickers;
+    vector<Clicker> clickers;
     Joel joel;
     long long turn;
     GameState state;
@@ -123,17 +124,16 @@ private:
 class Executer
 {
 public:
-    Executer();
+    Executer() = default;
     Executer(const Executer &other) = delete;
     Executer &operator=(const Executer &other) = delete;
-    ~Executer();
 
     void init();
     void run();
 
 private:
-    Game *game;
-    Game *checkpoint;
+    shared_ptr<Game> game;
+    shared_ptr<Game> checkpoint;
 
     void save();
     void load();
@@ -322,23 +322,23 @@ void Clicker::move_to(Position target)
 Game::Game(istream &in)
     : rows(0),
       cols(0),
-      cells(nullptr),
       clicker_count(0),
-      clickers(nullptr),
       turn(0),
       state(GameState::PLAYING)
 {
     in >> rows >> cols;
-    cells = new char[rows * cols];
+    const int total_cells = rows * cols;
+    cells.resize(total_cells);
 
     Position joel_start;
     for (int r = 0; r < rows; r++)
     {
+        const int row_offset = r * cols;
         for (int c = 0; c < cols; c++)
         {
             char symbol;
             in >> symbol;
-            cells[r * cols + c] = symbol;
+            cells[row_offset + c] = symbol;
 
             if (symbol == 'C')
             {
@@ -347,7 +347,7 @@ Game::Game(istream &in)
             else if (symbol == 'J')
             {
                 joel_start = {r, c};
-                cells[r * cols + c] = '.';
+                cells[row_offset + c] = '.';
             }
         }
     }
@@ -372,49 +372,24 @@ Game::Game(istream &in)
     }
     joel = Joel(health, base_power, weapon, joel_start);
 
-    clickers = new Clicker[clicker_count];
+    clickers.reserve(clicker_count);
     int next = 0;
     for (int r = 0; r < rows; r++)
     {
+        const int row_offset = r * cols;
         for (int c = 0; c < cols; c++)
         {
-            if (cells[r * cols + c] == 'C')
+            if (cells[row_offset + c] == 'C')
             {
                 int clicker_health;
                 int power;
                 in >> clicker_health >> power;
-                clickers[next] = Clicker(next + 1, clicker_health, power, {r, c});
+                clickers.emplace_back(next + 1, clicker_health, power, Position{r, c});
                 next++;
-                cells[r * cols + c] = '.';
+                cells[row_offset + c] = '.';
             }
         }
     }
-}
-
-Game::Game(const Game &other)
-    : rows(other.rows),
-      cols(other.cols),
-      cells(new char[other.rows * other.cols]),
-      clicker_count(other.clicker_count),
-      clickers(new Clicker[other.clicker_count]),
-      joel(other.joel),
-      turn(other.turn),
-      state(other.state)
-{
-    for (int i = 0; i < rows * cols; i++)
-    {
-        cells[i] = other.cells[i];
-    }
-    for (int i = 0; i < clicker_count; i++)
-    {
-        clickers[i] = other.clickers[i];
-    }
-}
-
-Game::~Game()
-{
-    delete[] cells;
-    delete[] clickers;
 }
 
 bool Game::is_inside(Position p) const
@@ -436,10 +411,13 @@ int Game::find_alive_clicker(Position p) const
 {
     for (int i = 0; i < clicker_count; i++)
     {
-        Position q = clickers[i].get_position();
-        if (clickers[i].is_alive() && q.row == p.row && q.col == p.col)
+        if (clickers[i].is_alive())
         {
-            return i;
+            Position q = clickers[i].get_position();
+            if (q.row == p.row && q.col == p.col)
+            {
+                return i;
+            }
         }
     }
     return -1;
@@ -516,21 +494,22 @@ void Game::move(char direction)
 
     joel.move_to(target);
 
-    if (cell(target) == 'E')
+    char &target_cell = cell(target);
+    if (target_cell == 'E')
     {
         state = GameState::WON;
         return;
     }
 
-    if (cell(target) == 'A')
+    if (target_cell == 'A')
     {
         joel.reload(2);
-        cell(target) = '.';
+        target_cell = '.';
     }
-    else if (cell(target) == 'M')
+    else if (target_cell == 'M')
     {
         joel.heal(25);
-        cell(target) = '.';
+        target_cell = '.';
     }
 
     move_clickers();
@@ -538,7 +517,7 @@ void Game::move(char direction)
 
 void Game::move_clickers()
 {
-    const string order = "URDL";
+    static constexpr char order[4] = {'U', 'R', 'D', 'L'};
 
     for (int i = 0; i < clicker_count; i++)
     {
@@ -547,16 +526,21 @@ void Game::move_clickers()
             continue;
         }
 
-        Position goal = joel.get_position();
-        Position best = clickers[i].get_position();
-        int best_distance = manhattan(best, goal);
+        const Position goal = joel.get_position();
+        const Position current = clickers[i].get_position();
+        Position best = current;
+        int best_distance = manhattan(current, goal);
         bool found = false;
 
         for (char direction : order)
         {
-            Position next = neighbor(clickers[i].get_position(), direction);
-            if (!is_inside(next) || cell(next) == '#' || cell(next) == 'E' ||
-                find_alive_clicker(next) != -1)
+            Position next = neighbor(current, direction);
+            if (!is_inside(next))
+            {
+                continue;
+            }
+            const char next_cell = cell(next);
+            if (next_cell == '#' || next_cell == 'E' || find_alive_clicker(next) != -1)
             {
                 continue;
             }
@@ -575,7 +559,7 @@ void Game::move_clickers()
             continue;
         }
 
-        if (manhattan(best, goal) == 0)
+        if (best_distance == 0)
         {
             fight(joel, clickers[i]);
             if (!joel.is_alive())
@@ -615,9 +599,10 @@ string Game::get_state_name() const
 
 void Game::print_status() const
 {
+    const Position pos = joel.get_position();
     cout << turn << ' '
-         << joel.get_position().row + 1 << ' '
-         << joel.get_position().col + 1 << ' '
+         << pos.row + 1 << ' '
+         << pos.col + 1 << ' '
          << joel.get_health() << ' '
          << joel.get_ammo() << ' '
          << count_alive() << ' '
@@ -626,18 +611,19 @@ void Game::print_status() const
 
 void Game::print_map() const
 {
+    const Position joel_pos = joel.get_position();
     for (int r = 0; r < rows; r++)
     {
+        const int row_offset = r * cols;
         for (int c = 0; c < cols; c++)
         {
-            Position p = {r, c};
-            char symbol = cell(p);
+            char symbol = cells[row_offset + c];
 
-            if (joel.get_position().row == r && joel.get_position().col == c)
+            if (joel_pos.row == r && joel_pos.col == c)
             {
                 symbol = 'J';
             }
-            else if (find_alive_clicker(p) != -1)
+            else if (find_alive_clicker(Position{r, c}) != -1)
             {
                 symbol = 'C';
             }
@@ -647,39 +633,26 @@ void Game::print_map() const
     }
 }
 
-Executer::Executer()
-    : game(nullptr), checkpoint(nullptr)
-{
-}
-
-Executer::~Executer()
-{
-    delete game;
-    delete checkpoint;
-}
-
 void Executer::init()
 {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
 
-    game = new Game(cin);
+    game = make_shared<Game>(cin);
 }
 
 void Executer::save()
 {
-    delete checkpoint;
-    checkpoint = new Game(*game);
+    checkpoint = make_shared<Game>(*game);
 }
 
 void Executer::load()
 {
-    if (checkpoint == nullptr)
+    if (!checkpoint)
     {
         return;
     }
-    delete game;
-    game = new Game(*checkpoint);
+    game = make_shared<Game>(*checkpoint);
 }
 
 void Executer::run()
@@ -687,9 +660,9 @@ void Executer::run()
     int q;
     cin >> q;
 
+    string command;
     for (int i = 0; i < q; i++)
     {
-        string command;
         cin >> command;
 
         if (command == "MOVE")
@@ -725,8 +698,8 @@ void Executer::run()
 
 int main()
 {
-    Executer executer;
-    executer.init();
-    executer.run();
+    shared_ptr<Executer> executer = make_shared<Executer>();
+    executer->init();
+    executer->run();
     return 0;
 }
