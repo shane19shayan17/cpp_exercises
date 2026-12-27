@@ -1,365 +1,732 @@
 #include <iostream>
-#include <vector>
-#include <memory>
 #include <string>
+#include <cstdlib>
 
 using namespace std;
 
-enum class BoardState
+enum class GameState
 {
-    RECORDING,
-    READY,
-    COOLDOWN,
-    LOCKED
+    PLAYING,
+    WON,
+    DEAD
 };
 
-enum class ButtonType
+struct Position
 {
-    PANEL,
-    PEDAL
+    int row = 0;
+    int col = 0;
 };
 
-struct InputEvent
-{
-    string kind;
-    ButtonType button = ButtonType::PANEL;
-    long long value = 0;
-    long long extra = 0;
-};
-
-class ClockPair
+class Weapon
 {
 public:
-    ClockPair()
-        : hardware_time(0), scene_time(0)
-    {
-    }
+    Weapon();
+    Weapon(const string &name);
+    Weapon(int damage, int capacity, int ammo);
 
-    void advance_hardware(long long target_time)
-    {
-        if (target_time > hardware_time)
-        {
-            // Scene time flows together with hardware time
-            scene_time += target_time - hardware_time;
-            hardware_time = target_time;
-        }
-    }
-
-    void rewind_scene(long long delta = 4)
-    {
-        scene_time -= delta;
-    }
-
-    long long get_hardware_time() const
-    {
-        return hardware_time;
-    }
-
-    long long get_scene_time() const
-    {
-        return scene_time;
-    }
+    int get_damage() const;
+    int get_ammo() const;
+    bool has_ammo() const;
+    void consume_bullet();
+    void add_ammo(int amount);
 
 private:
-    long long hardware_time;
-    long long scene_time;
+    int damage;
+    int capacity;
+    int ammo;
 };
 
-class RewindController
+class Joel
 {
 public:
-    RewindController(int id, long long threshold, long long cooldown = 2)
-        : board_id(id),
-          pulse_threshold(threshold),
-          cooldown_duration(cooldown),
-          state(BoardState::RECORDING),
-          recording_end_time(4),
-          cooldown_end_time(0),
-          local_rewinds(0)
-    {
-    }
+    Joel();
+    Joel(int health, int base_power, const Weapon &weapon, Position position);
 
-    static void configure_bench(long long budget)
-    {
-        shared_budget = budget;
-        bench_rewinds = 0;
-    }
+    int get_health() const;
+    int get_ammo() const;
+    Position get_position() const;
+    bool is_alive() const;
 
-    static long long getBenchRewinds()
-    {
-        return bench_rewinds;
-    }
-
-    RewindController &setPulseThreshold(long long threshold)
-    {
-        pulse_threshold = threshold;
-        return *this;
-    }
-
-    RewindController &setCooldown(long long cooldown)
-    {
-        cooldown_duration = cooldown;
-        return *this;
-    }
-
-    long long get_pulse_threshold() const
-    {
-        return pulse_threshold;
-    }
-
-    long long get_cooldown_duration() const
-    {
-        return cooldown_duration;
-    }
-
-    int get_id() const
-    {
-        return board_id;
-    }
-
-    long long get_scene_time() const
-    {
-        return clocks.get_scene_time();
-    }
-
-    long long get_local_rewinds() const
-    {
-        return local_rewinds;
-    }
-
-    string get_state_name() const
-    {
-        if (state == BoardState::RECORDING)
-            return "RECORDING";
-        if (state == BoardState::READY)
-            return "READY";
-        if (state == BoardState::COOLDOWN)
-            return "COOLDOWN";
-        return "LOCKED";
-    }
-
-    void advance_to(long long target_time)
-    {
-        clocks.advance_hardware(target_time);
-
-        while (true)
-        {
-            if (state == BoardState::RECORDING && clocks.get_hardware_time() >= recording_end_time)
-            {
-                state = BoardState::READY;
-            }
-            else if (state == BoardState::COOLDOWN && clocks.get_hardware_time() >= cooldown_end_time)
-            {
-                state = BoardState::RECORDING;
-                recording_end_time = cooldown_end_time + 4;
-            }
-            else
-            {
-                break;
-            }
-        }
-    }
-
-    bool press(ButtonType button, int helds)
-    {
-        (void)button;
-        if (helds < pulse_threshold)
-        {
-            return false;
-        }
-        return press(button);
-    }
-
-    bool press(ButtonType button)
-    {
-        (void)button;
-        if (state != BoardState::READY || bench_rewinds >= shared_budget)
-        {
-            return false;
-        }
-
-        clocks.rewind_scene(4);
-        local_rewinds++;
-        bench_rewinds++;
-        state = BoardState::COOLDOWN;
-        cooldown_end_time = clocks.get_hardware_time() + cooldown_duration;
-        return true;
-    }
-
-    int process_batch(long long t, const vector<InputEvent> &events)
-    {
-        advance_to(t);
-
-        for (size_t i = 0; i < events.size(); i++)
-        {
-            if (events[i].kind == "STOP")
-            {
-                state = BoardState::LOCKED;
-                return 0;
-            }
-        }
-
-        if (state == BoardState::LOCKED)
-        {
-            bool has_reset = false;
-            for (size_t i = 0; i < events.size(); i++)
-            {
-                if (events[i].kind == "CALIBRATE")
-                {
-                    setPulseThreshold(events[i].value).setCooldown(events[i].extra);
-                }
-                else if (events[i].kind == "RESET")
-                {
-                    has_reset = true;
-                }
-            }
-
-            if (has_reset)
-            {
-                state = BoardState::RECORDING;
-                recording_end_time = t + 4;
-            }
-            return 0;
-        }
-
-        for (size_t i = 0; i < events.size(); i++)
-        {
-            bool success = false;
-            if (events[i].kind == "TAP")
-            {
-                success = press(events[i].button);
-            }
-            else if (events[i].kind == "PULSE")
-            {
-                success = press(events[i].button, static_cast<int>(events[i].value));
-            }
-
-            if (success)
-            {
-                return 1;
-            }
-        }
-
-        return 0;
-    }
+    int attack();
+    void take_damage(int damage);
+    void heal(int amount);
+    void reload(int amount);
+    void move_to(Position target);
 
 private:
-    int board_id;
-    ClockPair clocks;
-    long long pulse_threshold;
-    long long cooldown_duration;
-    BoardState state;
-    long long recording_end_time;
-    long long cooldown_end_time;
-    long long local_rewinds;
-
-    static long long shared_budget;
-    static long long bench_rewinds;
+    int health;
+    int max_health;
+    int base_power;
+    Weapon weapon;
+    Position position;
 };
 
-long long RewindController::shared_budget = 0;
-long long RewindController::bench_rewinds = 0;
+class Clicker
+{
+public:
+    Clicker();
+    Clicker(int id, int health, int power, Position position);
+
+    int get_id() const;
+    int get_health() const;
+    int get_power() const;
+    Position get_position() const;
+    bool is_alive() const;
+
+    void take_damage(int damage);
+    void move_to(Position target);
+
+private:
+    int id;
+    int health;
+    int power;
+    Position position;
+};
+
+class Game
+{
+public:
+    Game(istream &in);
+    Game(const Game &other);
+    Game &operator=(const Game &other) = delete; 
+    ~Game();
+
+    void move(char direction);
+    void preview(int id) const;
+    void print_status() const;
+    void print_map() const;
+
+private:
+    int rows;
+    int cols;
+    char *cells;
+    int clicker_count;
+    Clicker *clickers;
+    Joel joel;
+    long long turn;
+    GameState state;
+
+    bool is_inside(Position p) const;
+    char &cell(Position p);
+    char cell(Position p) const;
+    int find_alive_clicker(Position p) const;
+    void move_clickers();
+    int count_alive() const;
+    string get_state_name() const;
+
+    static void fight(Joel &joel, Clicker &clicker);
+    static void simulate_fight(Joel joel, Clicker clicker);
+    static int manhattan(Position a, Position b);
+    static Position neighbor(Position p, char direction);
+};
 
 class Executer
 {
 public:
-    void init()
-    {
-        ios::sync_with_stdio(false);
-        cin.tie(nullptr);
+    Executer();
+    Executer(const Executer &other) = delete;
+    Executer &operator=(const Executer &other) = delete;
+    ~Executer();
 
-        long long budget;
-        cin >> boards_count >> batches_count >> budget;
-        RewindController::configure_bench(budget);
-
-        for (int i = 0; i < boards_count; i++)
-        {
-            string mode;
-            long long threshold;
-            cin >> mode >> threshold;
-
-            if (mode == "DEFAULT")
-            {
-                boards.push_back(make_shared<RewindController>(i + 1, threshold));
-            }
-            else
-            {
-                long long cooldown;
-                cin >> cooldown;
-                boards.push_back(make_shared<RewindController>(i + 1, threshold, cooldown));
-            }
-        }
-    }
-
-    void run()
-    {
-        for (int q = 0; q < batches_count; q++)
-        {
-            long long t;
-            int id;
-            int k;
-            cin >> t >> id >> k;
-
-            vector<InputEvent> events = read_events(k);
-            int rewind_flag = boards.at(id - 1)->process_batch(t, events);
-
-            cout << id << ' '
-                 << t << ' '
-                 << boards.at(id - 1)->get_scene_time() << ' '
-                 << boards.at(id - 1)->get_state_name() << ' '
-                 << rewind_flag << ' '
-                 << boards.at(id - 1)->get_local_rewinds() << ' '
-                 << RewindController::getBenchRewinds() << '\n';
-        }
-    }
+    void init();
+    void run();
 
 private:
-    int boards_count;
-    int batches_count;
-    vector<shared_ptr<RewindController>> boards;
+    Game *game;
+    Game *checkpoint;
 
-    ButtonType parse_button(const string &name)
-    {
-        if (name == "PANEL")
-            return ButtonType::PANEL;
-        return ButtonType::PEDAL;
-    }
-
-    vector<InputEvent> read_events(int k)
-    {
-        vector<InputEvent> events;
-        for (int i = 0; i < k; i++)
-        {
-            string cmd;
-            cin >> cmd;
-
-            InputEvent ev;
-            ev.kind = cmd;
-
-            if (cmd == "TAP" || cmd == "PULSE")
-            {
-                string btn;
-                cin >> btn;
-                ev.button = parse_button(btn);
-                if (cmd == "PULSE")
-                {
-                    cin >> ev.value;
-                }
-            }
-            else if (cmd == "CALIBRATE")
-            {
-                cin >> ev.value >> ev.extra;
-            }
-            events.push_back(ev);
-        }
-        return events;
-    }
+    void save();
+    void load();
 };
+
+Weapon::Weapon()
+    : damage(20), capacity(8), ammo(8)
+{
+}
+
+Weapon::Weapon(const string &name)
+    : Weapon()
+{
+    if (name == "REVOLVER")
+    {
+        damage = 35;
+        capacity = 4;
+        ammo = 4;
+    }
+    else if (name == "SHOTGUN")
+    {
+        damage = 60;
+        capacity = 2;
+        ammo = 2;
+    }
+}
+
+Weapon::Weapon(int damage, int capacity, int ammo)
+    : damage(damage), capacity(capacity), ammo(ammo)
+{
+}
+
+int Weapon::get_damage() const
+{
+    return damage;
+}
+
+int Weapon::get_ammo() const
+{
+    return ammo;
+}
+
+bool Weapon::has_ammo() const
+{
+    return ammo > 0;
+}
+
+void Weapon::consume_bullet()
+{
+    if (ammo > 0)
+    {
+        ammo--;
+    }
+}
+
+void Weapon::add_ammo(int amount)
+{
+    ammo += amount;
+    if (ammo > capacity)
+    {
+        ammo = capacity;
+    }
+}
+
+Joel::Joel()
+    : health(0), max_health(0), base_power(0)
+{
+}
+
+Joel::Joel(int health, int base_power, const Weapon &weapon, Position position)
+    : health(health),
+      max_health(health),
+      base_power(base_power),
+      weapon(weapon),
+      position(position)
+{
+}
+
+int Joel::get_health() const
+{
+    return health;
+}
+
+int Joel::get_ammo() const
+{
+    return weapon.get_ammo();
+}
+
+Position Joel::get_position() const
+{
+    return position;
+}
+
+bool Joel::is_alive() const
+{
+    return health > 0;
+}
+
+int Joel::attack()
+{
+    if (weapon.has_ammo())
+    {
+        weapon.consume_bullet();
+        return weapon.get_damage();
+    }
+    return base_power;
+}
+
+void Joel::take_damage(int damage)
+{
+    health -= damage;
+    if (health < 0)
+    {
+        health = 0;
+    }
+}
+
+void Joel::heal(int amount)
+{
+    health += amount;
+    if (health > max_health)
+    {
+        health = max_health;
+    }
+}
+
+void Joel::reload(int amount)
+{
+    weapon.add_ammo(amount);
+}
+
+void Joel::move_to(Position target)
+{
+    position = target;
+}
+
+Clicker::Clicker()
+    : id(0), health(0), power(0)
+{
+}
+
+Clicker::Clicker(int id, int health, int power, Position position)
+    : id(id), health(health), power(power), position(position)
+{
+}
+
+int Clicker::get_id() const
+{
+    return id;
+}
+
+int Clicker::get_health() const
+{
+    return health;
+}
+
+int Clicker::get_power() const
+{
+    return power;
+}
+
+Position Clicker::get_position() const
+{
+    return position;
+}
+
+bool Clicker::is_alive() const
+{
+    return health > 0;
+}
+
+void Clicker::take_damage(int damage)
+{
+    health -= damage;
+    if (health < 0)
+    {
+        health = 0;
+    }
+}
+
+void Clicker::move_to(Position target)
+{
+    position = target;
+}
+
+Game::Game(istream &in)
+    : rows(0),
+      cols(0),
+      cells(nullptr),
+      clicker_count(0),
+      clickers(nullptr),
+      turn(0),
+      state(GameState::PLAYING)
+{
+    in >> rows >> cols;
+    cells = new char[rows * cols];
+
+    Position joel_start;
+    for (int r = 0; r < rows; r++)
+    {
+        for (int c = 0; c < cols; c++)
+        {
+            char symbol;
+            in >> symbol;
+            cells[r * cols + c] = symbol;
+
+            if (symbol == 'C')
+            {
+                clicker_count++;
+            }
+            else if (symbol == 'J')
+            {
+                joel_start = {r, c};
+                cells[r * cols + c] = '.';
+            }
+        }
+    }
+
+    int health;
+    int base_power;
+    string type;
+    in >> health >> base_power >> type;
+
+    Weapon weapon;
+    if (type == "CUSTOM")
+    {
+        int damage;
+        int capacity;
+        int ammo;
+        in >> damage >> capacity >> ammo;
+        weapon = Weapon(damage, capacity, ammo);
+    }
+    else if (type != "DEFAULT")
+    {
+        weapon = Weapon(type);
+    }
+    joel = Joel(health, base_power, weapon, joel_start);
+
+    clickers = new Clicker[clicker_count];
+    int next = 0;
+    for (int r = 0; r < rows; r++)
+    {
+        for (int c = 0; c < cols; c++)
+        {
+            if (cells[r * cols + c] == 'C')
+            {
+                int clicker_health;
+                int power;
+                in >> clicker_health >> power;
+                clickers[next] = Clicker(next + 1, clicker_health, power, {r, c});
+                next++;
+                cells[r * cols + c] = '.';
+            }
+        }
+    }
+}
+
+Game::Game(const Game &other)
+    : rows(other.rows),
+      cols(other.cols),
+      cells(new char[other.rows * other.cols]),
+      clicker_count(other.clicker_count),
+      clickers(new Clicker[other.clicker_count]),
+      joel(other.joel),
+      turn(other.turn),
+      state(other.state)
+{
+    for (int i = 0; i < rows * cols; i++)
+    {
+        cells[i] = other.cells[i];
+    }
+    for (int i = 0; i < clicker_count; i++)
+    {
+        clickers[i] = other.clickers[i];
+    }
+}
+
+Game::~Game()
+{
+    delete[] cells;
+    delete[] clickers;
+}
+
+bool Game::is_inside(Position p) const
+{
+    return p.row >= 0 && p.row < rows && p.col >= 0 && p.col < cols;
+}
+
+char &Game::cell(Position p)
+{
+    return cells[p.row * cols + p.col];
+}
+
+char Game::cell(Position p) const
+{
+    return cells[p.row * cols + p.col];
+}
+
+int Game::find_alive_clicker(Position p) const
+{
+    for (int i = 0; i < clicker_count; i++)
+    {
+        Position q = clickers[i].get_position();
+        if (clickers[i].is_alive() && q.row == p.row && q.col == p.col)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int Game::manhattan(Position a, Position b)
+{
+    return abs(a.row - b.row) + abs(a.col - b.col);
+}
+
+Position Game::neighbor(Position p, char direction)
+{
+    if (direction == 'U')
+        p.row--;
+    else if (direction == 'R')
+        p.col++;
+    else if (direction == 'D')
+        p.row++;
+    else
+        p.col--;
+    return p;
+}
+
+void Game::fight(Joel &joel, Clicker &clicker)
+{
+    while (joel.is_alive() && clicker.is_alive())
+    {
+        clicker.take_damage(joel.attack());
+        if (clicker.is_alive())
+        {
+            joel.take_damage(clicker.get_power());
+        }
+    }
+}
+
+void Game::simulate_fight(Joel joel, Clicker clicker)
+{
+    fight(joel, clicker);
+    cout << joel.get_health() << ' '
+         << joel.get_ammo() << ' '
+         << clicker.get_health() << '\n';
+}
+
+void Game::preview(int id) const
+{
+    simulate_fight(joel, clickers[id - 1]);
+}
+
+void Game::move(char direction)
+{
+    if (state != GameState::PLAYING)
+    {
+        return;
+    }
+
+    Position target = neighbor(joel.get_position(), direction);
+    if (!is_inside(target) || cell(target) == '#')
+    {
+        return;
+    }
+
+    turn++;
+
+    int enemy = find_alive_clicker(target);
+    if (enemy != -1)
+    {
+        fight(joel, clickers[enemy]);
+        if (!joel.is_alive())
+        {
+            state = GameState::DEAD;
+            return;
+        }
+    }
+
+    joel.move_to(target);
+
+    if (cell(target) == 'E')
+    {
+        state = GameState::WON;
+        return;
+    }
+
+    if (cell(target) == 'A')
+    {
+        joel.reload(2);
+        cell(target) = '.';
+    }
+    else if (cell(target) == 'M')
+    {
+        joel.heal(25);
+        cell(target) = '.';
+    }
+
+    move_clickers();
+}
+
+void Game::move_clickers()
+{
+    const string order = "URDL";
+
+    for (int i = 0; i < clicker_count; i++)
+    {
+        if (!clickers[i].is_alive())
+        {
+            continue;
+        }
+
+        Position goal = joel.get_position();
+        Position best = clickers[i].get_position();
+        int best_distance = manhattan(best, goal);
+        bool found = false;
+
+        for (char direction : order)
+        {
+            Position next = neighbor(clickers[i].get_position(), direction);
+            if (!is_inside(next) || cell(next) == '#' || cell(next) == 'E' ||
+                find_alive_clicker(next) != -1)
+            {
+                continue;
+            }
+
+            int distance = manhattan(next, goal);
+            if (distance < best_distance)
+            {
+                best_distance = distance;
+                best = next;
+                found = true;
+            }
+        }
+
+        if (!found)
+        {
+            continue;
+        }
+
+        if (manhattan(best, goal) == 0)
+        {
+            fight(joel, clickers[i]);
+            if (!joel.is_alive())
+            {
+                state = GameState::DEAD;
+                return;
+            }
+        }
+        else
+        {
+            clickers[i].move_to(best);
+        }
+    }
+}
+
+int Game::count_alive() const
+{
+    int alive = 0;
+    for (int i = 0; i < clicker_count; i++)
+    {
+        if (clickers[i].is_alive())
+        {
+            alive++;
+        }
+    }
+    return alive;
+}
+
+string Game::get_state_name() const
+{
+    if (state == GameState::PLAYING)
+        return "PLAYING";
+    if (state == GameState::WON)
+        return "WON";
+    return "DEAD";
+}
+
+void Game::print_status() const
+{
+    cout << turn << ' '
+         << joel.get_position().row + 1 << ' '
+         << joel.get_position().col + 1 << ' '
+         << joel.get_health() << ' '
+         << joel.get_ammo() << ' '
+         << count_alive() << ' '
+         << get_state_name() << '\n';
+}
+
+void Game::print_map() const
+{
+    for (int r = 0; r < rows; r++)
+    {
+        for (int c = 0; c < cols; c++)
+        {
+            Position p = {r, c};
+            char symbol = cell(p);
+
+            if (joel.get_position().row == r && joel.get_position().col == c)
+            {
+                symbol = 'J';
+            }
+            else if (find_alive_clicker(p) != -1)
+            {
+                symbol = 'C';
+            }
+            cout << symbol;
+        }
+        cout << '\n';
+    }
+}
+
+Executer::Executer()
+    : game(nullptr), checkpoint(nullptr)
+{
+}
+
+Executer::~Executer()
+{
+    delete game;
+    delete checkpoint;
+}
+
+void Executer::init()
+{
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+
+    game = new Game(cin);
+}
+
+void Executer::save()
+{
+    delete checkpoint;
+    checkpoint = new Game(*game);
+}
+
+void Executer::load()
+{
+    if (checkpoint == nullptr)
+    {
+        return;
+    }
+    delete game;
+    game = new Game(*checkpoint);
+}
+
+void Executer::run()
+{
+    int q;
+    cin >> q;
+
+    for (int i = 0; i < q; i++)
+    {
+        string command;
+        cin >> command;
+
+        if (command == "MOVE")
+        {
+            char direction;
+            cin >> direction;
+            game->move(direction);
+        }
+        else if (command == "SAVE")
+        {
+            save();
+        }
+        else if (command == "LOAD")
+        {
+            load();
+        }
+        else if (command == "PREVIEW")
+        {
+            int id;
+            cin >> id;
+            game->preview(id);
+        }
+        else if (command == "STATUS")
+        {
+            game->print_status();
+        }
+        else if (command == "MAP")
+        {
+            game->print_map();
+        }
+    }
+}
 
 int main()
 {
-    shared_ptr<Executer> executer = make_shared<Executer>();
-    executer->init();
-    executer->run();
+    Executer executer;
+    executer.init();
+    executer.run();
     return 0;
 }
