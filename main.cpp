@@ -1,121 +1,278 @@
 #include <iostream>
+#include <vector>
 #include <memory>
+#include <string>
 
 using namespace std;
 
-class Sortland
+class Warrior
 {
 public:
-    Sortland(short int row, short int column)
-        : n_row(row), n_column(column)
+    Warrior(short int id, short int health, short int power)
+        : ID(id), health_(health), power_(power), alive_("ALIVE")
     {
-        map = new int *[n_row];
-        for (int i = 0; i < n_row; i++)
+    }
+
+    void get_status()
+    {
+        cout << ID << " " << health_ << " " << alive_ << endl;
+    }
+
+    bool is_alive()
+    {
+        if (alive_ == "ALIVE")
         {
-            map[i] = new int[n_column];
+            return true;
+        }
+        return false;
+    }
+
+    virtual short int get_power()
+    {
+        return power_;
+    }
+
+    virtual void under_attack(shared_ptr<Warrior> w) {}
+    virtual void do_attack() {}
+
+protected:
+    short int ID;
+    short int health_;
+    short int power_;
+    string alive_;
+
+    void check_health()
+    {
+        if (health_ < 0)
+        {
+            alive_ = "DEFEATED";
+            health_ = 0;
+        }
+    }
+};
+
+class Knight : public Warrior
+{
+public:
+    Knight(short int id, short int health, short int power, short int armor)
+        : Warrior(id, health, power), armor_(armor)
+    {
+    }
+
+    void under_attack(shared_ptr<Warrior> w) override
+    {
+        if (alive_ != "ALIVE" || !w->is_alive())
+        {
+            return;
+        }
+        w->do_attack();
+        short int remain_power = w->get_power() - armor_;
+        if (remain_power > 0)
+        {
+            health_ -= remain_power;
+        }
+
+        check_health();
+    }
+
+private:
+    short int armor_;
+};
+
+class Mage : public Warrior
+{
+public:
+    Mage(short int id, short int health, short int power, short int mana)
+        : Warrior(id, health, power), mana_(mana)
+    {
+    }
+
+    short int get_power() override
+    {
+        if (mana_ >= 10)
+        {
+            mana_ -= 10;
+            return power_ * 2;
+        }
+        return power_;
+    }
+
+    void under_attack(shared_ptr<Warrior> w) override
+    {
+        if (alive_ != "ALIVE" || !w->is_alive())
+        {
+            return;
+        }
+        w->do_attack();
+
+        health_ -= w->get_power();
+
+        check_health();
+    }
+
+private:
+    short int mana_;
+};
+
+class Archer : public Warrior
+{
+public:
+    Archer(short int id, short int health, short int power)
+        : Warrior(id, health, power), attack_counter(0)
+    {
+    }
+
+    short int get_power() override
+    {
+        if (attack_counter % 3 == 0)
+        {
+            return power_ * 2;
+        }
+        return power_;
+    }
+
+    void do_attack() override
+    {
+        attack_counter += 1;
+    }
+
+    void under_attack(shared_ptr<Warrior> w) override
+    {
+        if (alive_ != "ALIVE" || !w->is_alive())
+        {
+            return;
+        }
+        w->do_attack();
+
+        health_ -= w->get_power();
+
+        check_health();
+    }
+
+private:
+    short int attack_counter;
+};
+
+class Arena
+{
+public:
+    Arena(short int n_warrior)
+        : n_warriors(n_warrior)
+    {
+    }
+
+    void init_warriors()
+    {
+        string input;
+        vector<string> parsed_input;
+        for (int i = 0; i < n_warriors; i++)
+        {
+            getline(cin, input);
+            parse_input(input, parsed_input);
+
+            make_warrior(parsed_input);
+
+            parsed_input.clear();
         }
     }
 
-    ~Sortland()
+    void init_commands()
     {
-        for (int i = 0; i < n_row; i++)
-        {
-            delete[] map[i];
-        }
+        cin >> n_commands;
+        cin.ignore();
 
-        delete[] map;
-        delete[] test_cases;
-    }
-
-    void get_grid()
-    {
-        for (int i = 0; i < n_row; i++)
+        string input;
+        vector<string> parsed_input;
+        for (int i = 0; i < n_commands; i++)
         {
-            for (int j = 0; j < n_column; j++)
-            {
-                cin >> map[i][j];
-            }
+            getline(cin, input);
+
+            parse_input(input, parsed_input);
+
+            commands.push_back(parsed_input);
+
+            parsed_input.clear();
         }
     }
 
-    void get_test_cases()
+    void do_commands()
     {
-        cin >> test_cases_number;
-
-        test_cases = new int[test_cases_number];
-        for (int i = 0; i < test_cases_number; i++)
+        for (int i = 0; i < commands.size(); i++)
         {
-            cin >> test_cases[i];
-        }
-    }
-
-    bool find_number(int num)
-    {
-        bool find = false;
-
-        short int r = n_row - 1;
-        short int c = 0;
-
-        while (inplace(r, c))
-        {
-            int map_num = map[r][c];
-            if (map_num == num)
+            auto input = commands.at(i);
+            string command = input.at(0);
+            short int first = stoi(input.at(1)) - 1;
+            if (command == "ATTACK")
             {
-                find = true;
-                break;
+                short int second = stoi(input.at(2)) - 1;
+                warriors.at(second)->under_attack(warriors.at(first));
             }
-
-            else if (map_num > num)
+            else if (command == "STATUS")
             {
-                r -= 1;
-            }
-            else // (map_num < num)
-            {
-                c += 1;
-            }
-        }
-
-        return find;
-    }
-
-    void print_answers()
-    {
-        for (int i = 0; i < test_cases_number; i++)
-        {
-            if (find_number(test_cases[i]))
-            {
-                cout << 'y' << endl;
-            }
-            else
-            {
-                cout << 'n' << endl;
+                warriors.at(first)->get_status();
             }
         }
     }
 
 private:
-    short int n_row;
-    short int n_column;
+    vector<shared_ptr<Warrior>> warriors;
+    vector<vector<string>> commands;
 
-    int **map;
-    short int test_cases_number;
-    int *test_cases;
+    short int n_warriors;
+    short int n_commands;
 
-    bool inplace(short int r, short int c)
+    void parse_input(string s, vector<string> &parsed_input)
     {
-        return (r >= 0 && r < n_row) && (c >= 0 && c < n_column);
+        string p = "";
+        for (int i = 0; i < s.size(); i++)
+        {
+            if (s[i] == ' ')
+            {
+                parsed_input.push_back(p);
+                p = "";
+                continue;
+            }
+            p += s[i];
+        }
+        parsed_input.push_back(p);
+    }
+
+    void make_warrior(const vector<string> &input)
+    {
+
+        string name = input.at(0);
+        short int id = stoi(input.at(1));
+        short int health = stoi(input.at(2));
+        short int power = stoi(input.at(3));
+
+        if (name == "Knight")
+        {
+            short int armor = stoi(input.at(4));
+            auto knight = make_shared<Knight>(id, health, power, armor);
+            warriors.push_back(knight);
+        }
+        else if (name == "Archer")
+        {
+            auto archer = make_shared<Archer>(id, health, power);
+            warriors.push_back(archer);
+        }
+        else if (name == "Mage")
+        {
+            short int mana = stoi(input.at(4));
+            auto mage = make_shared<Mage>(id, health, power, mana);
+            warriors.push_back(mage);
+        }
     }
 };
 
 int main()
 {
-    short int row_numbers, column_numbers;
-    cin >> row_numbers >> column_numbers;
+    short int warrior_numbers;
+    cin >> warrior_numbers;
+    cin.ignore();
 
-    auto sortland = make_shared<Sortland>(row_numbers, column_numbers);
-    sortland->get_grid();
-    sortland->get_test_cases();
-    sortland->print_answers();
-
-    return 0;
+    auto arena = make_shared<Arena>(warrior_numbers);
+    arena->init_warriors();
+    arena->init_commands();
+    arena->do_commands();
 }
