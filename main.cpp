@@ -5,274 +5,139 @@
 
 using namespace std;
 
-class Warrior
+struct Leg
 {
-public:
-    Warrior(short int id, short int health, short int power)
-        : ID(id), health_(health), power_(power), alive_("ALIVE")
+    Leg(long long t, bool shelter, int change)
+        : temptation(t), has_shelter(shelter), change_request(change)
     {
     }
 
-    void get_status()
-    {
-        cout << ID << " " << health_ << " " << alive_ << endl;
-    }
-
-    bool is_alive()
-    {
-        if (alive_ == "ALIVE")
-        {
-            return true;
-        }
-        return false;
-    }
-
-    virtual short int get_power()
-    {
-        return power_;
-    }
-
-    virtual void under_attack(shared_ptr<Warrior> w) {}
-    virtual void do_attack() {}
-
-protected:
-    short int ID;
-    short int health_;
-    short int power_;
-    string alive_;
-
-    void check_health()
-    {
-        if (health_ < 0)
-        {
-            alive_ = "DEFEATED";
-            health_ = 0;
-        }
-    }
+    long long temptation;
+    bool has_shelter;
+    int change_request;
 };
 
-class Knight : public Warrior
+class Companion
 {
 public:
-    Knight(short int id, short int health, short int power, short int armor)
-        : Warrior(id, health, power), armor_(armor)
+    Companion(long long pain)
+        : pain_threshold(pain), temptation(0)
     {
     }
 
-    void under_attack(shared_ptr<Warrior> w) override
+    void set_temptation(const long long &p)
     {
-        if (alive_ != "ALIVE" || !w->is_alive())
-        {
-            return;
-        }
-        w->do_attack();
-        short int remain_power = w->get_power() - armor_;
-        if (remain_power > 0)
-        {
-            health_ -= remain_power;
-        }
+        temptation = p;
+    }
 
-        check_health();
+    long long get_temptation()
+    {
+        return temptation;
+    }
+
+    long long get_max_temptation()
+    {
+        return pain_threshold;
     }
 
 private:
-    short int armor_;
+    const long long pain_threshold;
+    long long temptation;
 };
 
-class Mage : public Warrior
+class Executer
 {
 public:
-    Mage(short int id, short int health, short int power, short int mana)
-        : Warrior(id, health, power), mana_(mana)
+    void init()
     {
-    }
+        cin >> companions_number >> legs_number >> owner;
+        owner -= 1;
 
-    short int get_power() override
-    {
-        if (mana_ >= 10)
+        for (int i = 0; i < companions_number; i++)
         {
-            mana_ -= 10;
-            return power_ * 2;
+            long long pain;
+            cin >> pain;
+            companions.push_back(make_shared<Companion>(pain));
         }
-        return power_;
-    }
 
-    void under_attack(shared_ptr<Warrior> w) override
-    {
-        if (alive_ != "ALIVE" || !w->is_alive())
+        for (int i = 0; i < legs_number; i++)
         {
-            return;
-        }
-        w->do_attack();
-
-        health_ -= w->get_power();
-
-        check_health();
-    }
-
-private:
-    short int mana_;
-};
-
-class Archer : public Warrior
-{
-public:
-    Archer(short int id, short int health, short int power)
-        : Warrior(id, health, power), attack_counter(0)
-    {
-    }
-
-    short int get_power() override
-    {
-        if (attack_counter % 3 == 0)
-        {
-            return power_ * 2;
-        }
-        return power_;
-    }
-
-    void do_attack() override
-    {
-        attack_counter += 1;
-    }
-
-    void under_attack(shared_ptr<Warrior> w) override
-    {
-        if (alive_ != "ALIVE" || !w->is_alive())
-        {
-            return;
-        }
-        w->do_attack();
-
-        health_ -= w->get_power();
-
-        check_health();
-    }
-
-private:
-    short int attack_counter;
-};
-
-class Arena
-{
-public:
-    Arena(short int n_warrior)
-        : n_warriors(n_warrior)
-    {
-    }
-
-    void init_warriors()
-    {
-        string input;
-        vector<string> parsed_input;
-        for (int i = 0; i < n_warriors; i++)
-        {
-            getline(cin, input);
-            parse_input(input, parsed_input);
-
-            make_warrior(parsed_input);
-
-            parsed_input.clear();
+            long long temptation;
+            bool has_shelter;
+            int change_request;
+            cin >> temptation >> has_shelter >> change_request;
+            legs.push_back(make_shared<Leg>(temptation, has_shelter, change_request));
         }
     }
 
-    void init_commands()
+    void run()
     {
-        cin >> n_commands;
-        cin.ignore();
-
-        string input;
-        vector<string> parsed_input;
-        for (int i = 0; i < n_commands; i++)
+        for (int i = 0; i < legs_number; i++)
         {
-            getline(cin, input);
+            traversed_legs++;
+            navigate(i);
 
-            parse_input(input, parsed_input);
+            last_owner = owner;
 
-            commands.push_back(parsed_input);
+            change_owner(i);
 
-            parsed_input.clear();
-        }
-    }
-
-    void do_commands()
-    {
-        for (int i = 0; i < commands.size(); i++)
-        {
-            auto input = commands.at(i);
-            string command = input.at(0);
-            short int first = stoi(input.at(1)) - 1;
-            if (command == "ATTACK")
+            if (companions.at(owner)->get_temptation() >= companions.at(owner)->get_max_temptation())
             {
-                short int second = stoi(input.at(2)) - 1;
-                warriors.at(second)->under_attack(warriors.at(first));
-            }
-            else if (command == "STATUS")
-            {
-                warriors.at(first)->get_status();
+                result = "FAIL";
+                break;
             }
         }
     }
 
-private:
-    vector<shared_ptr<Warrior>> warriors;
-    vector<vector<string>> commands;
-
-    short int n_warriors;
-    short int n_commands;
-
-    void parse_input(string s, vector<string> &parsed_input)
+    void show_output()
     {
-        string p = "";
-        for (int i = 0; i < s.size(); i++)
+        printf("%s %d %d\n", result.c_str(), traversed_legs, owner + 1);
+
+        for (int i = 0; i < companions_number; i++)
         {
-            if (s[i] == ' ')
-            {
-                parsed_input.push_back(p);
-                p = "";
-                continue;
-            }
-            p += s[i];
+            cout << companions.at(i)->get_temptation() << ' ';
         }
-        parsed_input.push_back(p);
+        cout << endl;
     }
 
-    void make_warrior(const vector<string> &input)
+private:
+    vector<shared_ptr<Companion>> companions;
+    vector<shared_ptr<Leg>> legs;
+
+    int companions_number;
+    int legs_number;
+    int owner;
+    int last_owner;
+    string result = "SUCCESS";
+    int traversed_legs = 0;
+
+    void navigate(int leg_n)
     {
+        companions.at(owner)->set_temptation(companions.at(owner)->get_temptation() + legs.at(leg_n)->temptation);
+    }
 
-        string name = input.at(0);
-        short int id = stoi(input.at(1));
-        short int health = stoi(input.at(2));
-        short int power = stoi(input.at(3));
+    void change_owner(int leg_n)
+    {
+        int next_owner = legs.at(leg_n)->change_request;
+        if (next_owner == 0 || !legs.at(leg_n)->has_shelter)
+        {
+            return;
+        }
 
-        if (name == "Knight")
+        shared_ptr<Companion> candidate = companions.at(next_owner - 1);
+        if (candidate->get_temptation() >= candidate->get_max_temptation()) 
         {
-            short int armor = stoi(input.at(4));
-            auto knight = make_shared<Knight>(id, health, power, armor);
-            warriors.push_back(knight);
+            return;
         }
-        else if (name == "Archer")
-        {
-            auto archer = make_shared<Archer>(id, health, power);
-            warriors.push_back(archer);
-        }
-        else if (name == "Mage")
-        {
-            short int mana = stoi(input.at(4));
-            auto mage = make_shared<Mage>(id, health, power, mana);
-            warriors.push_back(mage);
-        }
+
+        owner = next_owner - 1;
     }
 };
 
 int main()
 {
-    short int warrior_numbers;
-    cin >> warrior_numbers;
-    cin.ignore();
-
-    auto arena = make_shared<Arena>(warrior_numbers);
-    arena->init_warriors();
-    arena->init_commands();
-    arena->do_commands();
+    shared_ptr<Executer> executer = make_shared<Executer>();
+    executer->init();
+    executer->run();
+    executer->show_output();
 }
